@@ -39,13 +39,24 @@ function findSlot(node, i) {
 // All slot objects, stashed on first sight so removed ones can be put back
 // with their original identity, name and type rather than reconstructed.
 function allSlots(node) {
+  const current = (node.inputs ?? [])
+    .filter((s) => slotIndex(s.name) !== null)
+    .sort((a, b) => slotIndex(a.name) - slotIndex(b.name));
+  if (!current.length) return node.__hotSlots ?? null;
+
   if (!node.__hotSlots) {
-    const found = (node.inputs ?? [])
-      .filter((s) => slotIndex(s.name) !== null)
-      .sort((a, b) => slotIndex(a.name) - slotIndex(b.name));
-    if (!found.length) return null;
-    node.__hotSlots = found;
+    node.__hotSlots = current;
+    return node.__hotSlots;
   }
+
+  // configure() can replace every slot object. Rebind the cache to those
+  // live objects while retaining removed slots for a later restore.
+  for (const slot of current) {
+    const i = slotIndex(slot.name);
+    if (i >= 0 && i < node.__hotSlots.length) node.__hotSlots[i] = slot;
+    else node.__hotSlots.push(slot);
+  }
+  node.__hotSlots.sort((a, b) => slotIndex(a.name) - slotIndex(b.name));
   return node.__hotSlots;
 }
 
@@ -86,42 +97,70 @@ function setVisibleSockets(node, visible) {
 // stays a live drop target at a stale position (sometimes on top of a
 // visible row, sometimes floating below the node entirely). Splicing it out
 // of node.inputs while hidden, and back in on show, closes that off.
+function widgetSlotIndices(node, name) {
+  const indices = [];
+  (node.inputs ?? []).forEach((slot, index) => {
+    if (slot.name === name) indices.push(index);
+  });
+  return indices;
+}
+
+function removeHiddenSlots(node, widget) {
+  const indices = widgetSlotIndices(node, widget.name);
+  if (!indices.length) return;
+
+  const connected = indices.find((index) => node.isInputConnected(index));
+  const keep = connected ?? indices[0];
+  widget.__hotHiddenSlot = node.inputs[keep];
+
+  // Only unconnected duplicates are removed. removeInput performs the
+  // normal link remapping; connected label wires are never discarded.
+  for (let p = indices.length - 1; p >= 0; p--) {
+    const index = indices[p];
+    if (index !== keep && !node.isInputConnected(index)) node.removeInput(index);
+  }
+  if (connected === undefined) node.removeInput(keep);
+}
+
+function restoreHiddenSlot(node, widget) {
+  const slot = widget.__hotHiddenSlot;
+  delete widget.__hotHiddenSlot;
+  if (!slot || widgetSlotIndices(node, widget.name).length) return;
+  node.inputs.push(slot);
+}
+
 function setHidden(node, widget, hidden) {
-  const inputIndex = (node.inputs ?? []).findIndex((s) => s.name === widget.name);
+  const indices = widgetSlotIndices(node, widget.name);
   // A promoted or converted label must keep both its wire and its visible row.
-  if (hidden && inputIndex >= 0 && node.isInputConnected(inputIndex)) hidden = false;
+  if (hidden && indices.some((index) => node.isInputConnected(index))) hidden = false;
 
   if (hidden) {
-    if (widget.__hotHidden) return;
-    widget.__hotHidden = {
-      type: widget.type,
-      computeSize: widget.computeSize,
-      hidden: widget.hidden,
-      display: widget.element ? widget.element.style.display : undefined,
-    };
-    widget.type = HIDDEN_TYPE;
-    widget.hidden = true;
-    widget.computeSize = () => [0, -4];
-    if (widget.element) widget.element.style.display = "none";
-
-    const idx = (node.inputs ?? []).findIndex((s) => s.name === widget.name);
-    if (idx >= 0) {
-      widget.__hotHiddenSlot = node.inputs[idx];
-      node.removeInput(idx);
+    if (!widget.__hotHidden) {
+      widget.__hotHidden = {
+        type: widget.type,
+        computeSize: widget.computeSize,
+        hidden: widget.hidden,
+        display: widget.element ? widget.element.style.display : undefined,
+      };
+      widget.type = HIDDEN_TYPE;
+      widget.hidden = true;
+      widget.computeSize = () => [0, -4];
+      if (widget.element) widget.element.style.display = "none";
     }
-  } else if (widget.__hotHidden) {
-    const prev = widget.__hotHidden;
-    widget.type = prev.type;
-    widget.hidden = prev.hidden;
-    widget.computeSize = prev.computeSize;
-    if (widget.element) widget.element.style.display = prev.display ?? "";
-    delete widget.__hotHidden;
-
-    if (widget.__hotHiddenSlot) {
-      node.inputs.push(widget.__hotHiddenSlot);
-      delete widget.__hotHiddenSlot;
-    }
+    // Reconcile the slot even when the widget was already hidden: graph
+    // restoration can put a cached socket back behind our back.
+    removeHiddenSlots(node, widget);
+    return;
   }
+
+  if (!widget.__hotHidden) return;
+  const prev = widget.__hotHidden;
+  widget.type = prev.type;
+  widget.hidden = prev.hidden;
+  widget.computeSize = prev.computeSize;
+  if (widget.element) widget.element.style.display = prev.display ?? "";
+  delete widget.__hotHidden;
+  restoreHiddenSlot(node, widget);
 }
 
 function labelFor(widget, i) {
@@ -129,7 +168,133 @@ function labelFor(widget, i) {
   return v || defaultName(i);
 }
 
-function sync(node) {
+function eachNode(graph, callback, visited = new Set()) {
+  if (!graph || visited.has(graph)) return;
+  visited.add(graph);
+  for (const node of Array.from(graph.nodes ?? [])) {
+    callback(node);
+    if (isSubgraphNode(node)) eachNode(node.subgraph, callback, visited);
+  }
+}
+
+function isSubgraphNode(node) {
+  if (!node?.subgraph) return false;
+  return typeof node.isSubgraphNode === "function" ? node.isSubgraphNode() : true;
+}
+
+function resolveLink(graph, link) {
+  if (typeof link?.resolve === "function") return link.resolve(graph);
+  const inputNode = graph.getNodeById?.(link?.target_id);
+  return { inputNode, input: inputNode?.inputs?.[link?.target_slot] };
+}
+
+// Follow the actual boundary links, not the host input's display name. The
+// same resolver handles nested promotions and repeated subgraph instances.
+function resolvePromotion(host, input, seen = new Set()) {
+  const boundary = input?._subgraphSlot;
+  if (!boundary || seen.has(boundary)) return null;
+  seen.add(boundary);
+
+  for (const linkId of boundary.linkIds ?? []) {
+    const link = host.subgraph.getLink?.(linkId);
+    if (!link) continue;
+    const resolved = resolveLink(host.subgraph, link);
+    const sourceNode = resolved?.inputNode;
+    const targetInput = resolved?.input;
+    if (!sourceNode || !targetInput) continue;
+
+    if (isSubgraphNode(sourceNode)) {
+      const nestedInput = sourceNode.inputs?.find((candidate) =>
+        candidate === targetInput ||
+        (targetInput?._subgraphSlot && candidate?._subgraphSlot === targetInput._subgraphSlot) ||
+        (targetInput?.widgetId && candidate?.widgetId === targetInput.widgetId)
+      );
+      const nested = resolvePromotion(sourceNode, nestedInput ?? targetInput, new Set(seen));
+      if (nested) return nested;
+      continue;
+    }
+
+    const widget = sourceNode.getWidgetFromSlot?.(targetInput) ??
+      sourceNode.widgets?.find((w) => w.name === (targetInput.widget?.name ?? targetInput.name));
+    if (sourceNode.type === NODE_ID && widget?.name === SELECTOR) {
+      return { node: sourceNode, widget };
+    }
+  }
+  return null;
+}
+
+function updateCombo(combo, options, signature, state) {
+  const previousValue = combo.value;
+  let value = previousValue;
+
+  // A rename is safe only while the connected slot topology is unchanged.
+  // The saved slot, rather than a filename or a generic Input N, owns the
+  // identity. Connection changes and stale values are left for Python to reject.
+  const previousPosition = state?.signature === signature
+    ? state.options?.indexOf(previousValue) ?? -1
+    : -1;
+  if (!options.includes(value) && previousPosition >= 0) {
+    value = options[previousPosition];
+  }
+
+  const previousOptions = Array.from(combo.options?.values ?? []);
+  const changed = previousOptions.length !== options.length ||
+    previousOptions.some((option, index) => option !== options[index]);
+  if (changed) combo.options = { ...(combo.options ?? {}), values: [...options] };
+  if (value !== previousValue) combo.value = value;
+
+  state.signature = signature;
+  state.options = [...options];
+}
+
+function syncPromotedHosts(sourceNode = null) {
+  if (!app.rootGraph) return;
+  eachNode(app.rootGraph, (host) => {
+    if (!isSubgraphNode(host)) return;
+    for (const input of host.inputs ?? []) {
+      const resolved = resolvePromotion(host, input);
+      if (!resolved || (sourceNode && resolved.node !== sourceNode)) continue;
+
+      const widget = host.getWidgetFromSlot?.(input) ?? input._widget;
+      const values = resolved.widget.options?.values;
+      if (!widget || widget.type !== "combo" || !Array.isArray(values)) continue;
+
+      let state = input.__hotLazySwitchState;
+      if (!state || state.sourceNode !== resolved.node) {
+        state = { sourceNode: resolved.node };
+        input.__hotLazySwitchState = state;
+      }
+      updateCombo(
+        widget,
+        [...values],
+        resolved.node.__hotSignature ?? "",
+        state,
+      );
+    }
+  });
+}
+
+function syncAll() {
+  if (!app.rootGraph) return;
+  const nodes = [];
+  eachNode(app.rootGraph, (node) => nodes.push(node));
+  for (const node of nodes) {
+    if (node.type === NODE_ID) sync(node, false);
+  }
+  syncPromotedHosts();
+}
+
+function resetState() {
+  eachNode(app.rootGraph, (node) => {
+    node.__hotLazyComboState = undefined;
+    node.__hotSignature = undefined;
+    if (isSubgraphNode(node)) {
+      for (const input of node.inputs ?? []) delete input.__hotLazySwitchState;
+    }
+  });
+}
+
+function sync(node, propagate = true) {
   if (app.configuringGraph) return;
 
   const combo = (node.widgets ?? []).find((w) => w.name === SELECTOR);
@@ -142,12 +307,16 @@ function sync(node) {
   const max = Math.min(widgets.length, node.__hotSlots.length);
 
   const connected = [];
+  const optionSlots = [];
   let last = -1;
   for (let i = 0; i < max; i++) {
     const index = (node.inputs ?? []).findIndex((s) => slotIndex(s.name) === i);
     const wired = index >= 0 && node.isInputConnected(index);
     connected.push(wired);
-    if (wired) last = i;
+    if (wired) {
+      optionSlots.push(i);
+      last = i;
+    }
   }
 
   // Show every slot up to one past the last connection, so there is always
@@ -170,26 +339,10 @@ function sync(node) {
   // Nothing wired yet: keep one placeholder so the dropdown is not empty.
   // Choosing it fails in Python with "is not connected", which is accurate.
   const options = labels.length ? labels : [defaultName(0)];
-
-  const previous = combo.options?.values ?? [];
-  let value = combo.value;
-
-  if (!options.includes(value)) {
-    if (options.length === previous.length) {
-      // Same number of choices, so a name changed: this is a RENAME. Keep the
-      // user pointed at the same position.
-      let pos = previous.indexOf(value);
-      if (pos < 0) pos = 0;
-      value = options[Math.min(pos, options.length - 1)];
-    }
-    // Count changed: a slot was connected or disconnected. Deliberately do not
-    // slide the selection onto a neighbour - a stale value fails loudly in
-    // Python, which is the only signal that reaches someone using this through
-    // a subgraph.
-  }
-
-  combo.options = { ...(combo.options ?? {}), values: options };
-  combo.value = value;
+  const signature = optionSlots.join(",");
+  const state = node.__hotLazyComboState ??= {};
+  updateCombo(combo, options, signature, state);
+  node.__hotSignature = signature;
 
   for (let i = 0; i < max; i++) {
     const slot = findSlot(node, i);
@@ -202,6 +355,7 @@ function sync(node) {
   }
 
   node.setDirtyCanvas?.(true, true);
+  if (propagate) syncPromotedHosts(node);
 }
 
 function hookNameWidgets(node) {
@@ -216,10 +370,33 @@ function hookNameWidgets(node) {
       return result;
     };
   }
+
+  // Promotion invokes the source widget callback after creating the host
+  // projection, so this also covers a newly promoted selector.
+  const combo = (node.widgets ?? []).find((w) => w.name === SELECTOR);
+  if (combo && !combo.__hotHooked) {
+    combo.__hotHooked = true;
+    const original = combo.callback;
+    combo.callback = function (...args) {
+      const result = original?.apply(this, args);
+      sync(node);
+      return result;
+    };
+  }
 }
 
 app.registerExtension({
   name: "HotComfy.HotLazySwitch",
+
+  async afterConfigureGraph() {
+    resetState();
+    syncAll();
+    requestAnimationFrame(() => syncAll());
+  },
+
+  async refreshComboInNodes() {
+    requestAnimationFrame(() => syncAll());
+  },
 
   async beforeRegisterNodeDef(nodeType, nodeData) {
     if (nodeData?.name !== NODE_ID) return;
@@ -238,6 +415,7 @@ app.registerExtension({
     nodeType.prototype.onConfigure = function (...args) {
       const result = onConfigure?.apply(this, args);
       const node = this;
+      resetState();
       hookNameWidgets(node);
       requestAnimationFrame(() => sync(node));
       return result;

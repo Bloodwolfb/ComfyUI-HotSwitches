@@ -20,21 +20,21 @@
       "mode": 0,
       "inputs": [
         {
-          "label": "Input 1",
+          "label": "Alpha",
           "name": "input_0",
           "shape": 7,
           "type": "STRING",
           "link": 1
         },
         {
-          "label": "Input 2",
+          "label": "Beta",
           "name": "input_1",
           "shape": 7,
           "type": "STRING",
           "link": 2
         },
         {
-          "label": "Input 3",
+          "label": "Gamma",
           "name": "input_2",
           "shape": 7,
           "type": "STRING",
@@ -64,10 +64,10 @@
         }
       },
       "widgets_values": [
-        "Input 1",
-        "Input 1",
-        "Input 2",
-        "Input 3",
+        "Beta",
+        "Alpha",
+        "Beta",
+        "Gamma",
         "Input 4",
         "Input 5",
         "Input 6",
@@ -77,10 +77,10 @@
         "Input 10"
       ],
       "widgets_values_named": {
-        "index": "Input 1",
-        "name_0": "Input 1",
-        "name_1": "Input 2",
-        "name_2": "Input 3",
+        "index": "Beta",
+        "name_0": "Alpha",
+        "name_1": "Beta",
+        "name_2": "Gamma",
         "name_3": "Input 4",
         "name_4": "Input 5",
         "name_5": "Input 6",
@@ -279,10 +279,10 @@
         "previewExposures": []
       },
       "widgets_values": [
-        "Input 1"
+        "Beta"
       ],
       "widgets_values_named": {
-        "index": "Input 1"
+        "index": "Beta"
       }
     },
     {
@@ -633,8 +633,8 @@
             "mode": 0,
             "inputs": [
               {
-                "label": "Input 1",
-                "localized_name": "Input 1",
+                "label": "Alpha",
+                "localized_name": "Alpha",
                 "name": "input_0",
                 "shape": 7,
                 "type": "STRING",
@@ -650,16 +650,16 @@
                 "link": 10
               },
               {
-                "label": "Input 2",
-                "localized_name": "Input 2",
+                "label": "Beta",
+                "localized_name": "Beta",
                 "name": "input_1",
                 "shape": 7,
                 "type": "STRING",
                 "link": 8
               },
               {
-                "label": "Input 3",
-                "localized_name": "Input 3",
+                "label": "Gamma",
+                "localized_name": "Gamma",
                 "name": "input_2",
                 "shape": 7,
                 "type": "STRING",
@@ -693,10 +693,10 @@
               }
             },
             "widgets_values": [
-              "Input 1",
-              "Input 1",
-              "Input 2",
-              "Input 3",
+              "Beta",
+              "Alpha",
+              "Beta",
+              "Gamma",
               "Input 4",
               "Input 5",
               "Input 6",
@@ -706,10 +706,10 @@
               "Input 10"
             ],
             "widgets_values_named": {
-              "index": "Input 1",
-              "name_0": "Input 1",
-              "name_1": "Input 2",
-              "name_2": "Input 3",
+              "index": "Beta",
+              "name_0": "Alpha",
+              "name_1": "Beta",
+              "name_2": "Gamma",
               "name_3": "Input 4",
               "name_4": "Input 5",
               "name_5": "Input 6",

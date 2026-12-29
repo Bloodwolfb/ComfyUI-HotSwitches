@@ -1,5 +1,39 @@
 # Changelog
 
+## 0.3.3 — December 29, 2026
+
+### Promoted Hot Lazy Switch selectors show connected labels
+
+When a Hot Lazy Switch selector is promoted into a subgraph, the outer
+dropdown now shows the connected inputs' custom labels instead of the generic
+**Input 1–Input 10** choices. Separate subgraph instances keep independent
+selections, including after boundary labels are renamed or promotions are
+nested.
+
+The extension follows the actual subgraph boundary links and updates the
+host widget's own options. A saved selection is preserved when a connected
+label is renamed. An invalid or stale selection remains visible for recovery
+instead of silently selecting another input.
+
+### Repeated socket restoration no longer accumulates duplicates
+
+Hidden label sockets are restored idempotently. Repeated hide/show,
+connect/disconnect, and save/reload cycles no longer add duplicate socket
+records or move existing wires to neighboring inputs.
+
+### Existing workflows
+
+This patch does not automatically rewrite old workflows or deduplicate
+serialized socket records by name. If a saved workflow already contains
+duplicate socket records or a stale selection, inspect a copy, choose the
+intended connected label in the promoted dropdown, and save a copy. The
+patch does not infer a different model from a filename or automatically
+correct an old selection.
+
+### After updating
+
+Restart ComfyUI, then hard-refresh the page with **Ctrl+F5**.
+
 ## 0.3.2 — November 14, 2026
 
 ### Hot Lazy Switch: plugs stay where you put them

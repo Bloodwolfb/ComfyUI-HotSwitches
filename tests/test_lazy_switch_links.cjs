@@ -185,3 +185,32 @@ test('the fourth generic data input remains a legitimate COMBO destination', asy
   assert.equal(targetName(node, fourth), 'input_3');
   assert.equal(node.inputs.find(slot => slot.name === 'input_3').link, fourth.id);
 });
+
+test('hidden label restoration is idempotent and preserves the selector link', async () => {
+  const h = await harness();
+  h.app.configuringGraph = true;
+  const node = new h.Node();
+  node.onNodeCreated();
+  node.inputs.push(node.slot('index'));
+  node.connect('input_0', 'STRING');
+  const selector = node.connect('index', 'COMBO', true);
+  h.app.configuringGraph = false;
+  h.sync(node);
+
+  for (let repeat = 0; repeat < 5; repeat++) {
+    node.disconnect('input_0');
+    h.sync(node);
+    assert.equal(node.inputs.filter(slot => slot.name === 'name_0').length, 0);
+
+    // Simulate a cached widget socket being restored by graph configuration
+    // while the extension already considers this widget hidden.
+    node.inputs.push(node.slot('name_0'));
+    h.sync(node);
+    assert.equal(node.inputs.filter(slot => slot.name === 'name_0').length, 0);
+
+    node.connect('input_0', 'STRING');
+    h.sync(node);
+    assert.equal(node.inputs.filter(slot => slot.name === 'name_0').length, 1);
+    assert.equal(targetName(node, selector), 'index');
+  }
+});
